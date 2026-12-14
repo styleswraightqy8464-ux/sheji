@@ -23,7 +23,7 @@
 
     .main-container { display:flex; flex:1; overflow:hidden; position:relative; }
     .canvas-wrapper { flex:1; overflow:auto; position:relative; background:#e2e8f0; touch-action:none; }
-    .stage { position:relative; }
+    .stage { position:relative; margin:0 auto; }
 
     .sidebar { width:310px; background:#fff; border-left:1px solid var(--border); display:flex; flex-direction:column; overflow-y:auto; }
     .sidebar-header { padding:12px 14px; font-weight:700; font-size:14px; border-bottom:1px solid var(--border); background:#f8fafc; position:sticky; top:0; z-index:10; }
@@ -70,10 +70,11 @@
 <div class="toolbar">
     <div class="tool-group">
         <span>网格</span>
-        <input type="number" id="grid-cols" value="20" min="5" max="60">
+        <input type="number" id="grid-cols" value="20" min="5" max="220">
         <span>×</span>
-        <input type="number" id="grid-rows" value="15" min="4" max="40">
+        <input type="number" id="grid-rows" value="15" min="4" max="160">
         <button class="btn btn-outline" onclick="applyGrid()">应用</button>
+        <button class="btn btn-outline" onclick="fitToView()">适应窗口</button>
     </div>
     <div class="tool-group sep"></div>
     <div class="tool-group">
@@ -157,7 +158,7 @@
 
 <script>
 /* ============ 常量与状态 ============ */
-var MAX_COLS = 60, MAX_ROWS = 40, MIN_CELL = 20, MAX_CELL = 60, PAD = 26;
+var MAX_COLS = 220, MAX_ROWS = 160, MIN_CELL = 4, MAX_CELL = 60, PAD = 26;
 
 var PALETTE = [
   '#2563eb','#0ea5e9','#06b6d4','#10b981','#84cc16','#eab308','#f59e0b','#f97316',
@@ -208,17 +209,68 @@ function applyGrid(){
   document.getElementById('grid-cols').value = c;
   document.getElementById('grid-rows').value = r;
   blocks.forEach(function(b){ b.parts.forEach(function(p){ p.x = Math.min(p.x, c-1); p.y = Math.min(p.y, r-1); p.w = Math.min(p.w, c-p.x); p.h = Math.min(p.h, r-p.y); }); });
-  commit(); layout();
+  /* 画布变大后若放不下，自动缩小格边长 */
+  var box = fitCellFor(c, r, false);
+  if(box) S.cell = box;
+  document.getElementById('cell-size').value = S.cell;
+  commit(); layout(); centerCanvas();
+}
+
+/* 计算能放进窗口的格边长；force=true 时无论是否超界都缩放 */
+function fitCellFor(c, r, force){
+  var wrap = document.getElementById('wrapper');
+  if(!wrap || wrap.clientWidth < 50 || wrap.clientHeight < 50) return 0;
+  var availW = wrap.clientWidth - PAD - 8;
+  var availH = wrap.clientHeight - PAD - 8;
+  if(!force && c*S.cell <= availW && r*S.cell <= availH) return 0;
+  var k = Math.min(availW / c, availH / r);
+  return clamp(Math.floor(k), MIN_CELL, MAX_CELL);
+}
+
+window.fitToView = function(){
+  var box = fitCellFor(S.cols, S.rows, true);
+  if(box) S.cell = box;
+  document.getElementById('cell-size').value = S.cell;
+  layout(); centerCanvas();
+};
+
+/* 画布小于窗口时居中，大于窗口时滚到中央 */
+function centerCanvas(){
+  var wrap = document.getElementById('wrapper');
+  var stage = document.getElementById('stage');
+  wrap.scrollLeft = Math.max(0, (stage.offsetWidth - wrap.clientWidth) / 2);
+  wrap.scrollTop = Math.max(0, (stage.offsetHeight - wrap.clientHeight) / 2);
 }
 function extend(dx, dy){
-  var n = clamp(parseInt(document.getElementById('extend-n').value)||1, 1, 20);
-  if(dx > 0) S.cols = clamp(S.cols + n, 5, MAX_COLS);
-  if(dy > 0) S.rows = clamp(S.rows + n, 4, MAX_ROWS);
-  if(dx < 0){ var nc = clamp(S.cols + n, 5, MAX_COLS); n = nc - S.cols; S.cols = nc; if(n>0) blocks.forEach(function(b){ b.parts.forEach(function(p){ p.x += n; }); }); }
-  if(dy < 0){ var nr = clamp(S.rows + n, 4, MAX_ROWS); n = nr - S.rows; S.rows = nr; if(n>0) blocks.forEach(function(b){ b.parts.forEach(function(p){ p.y += n; }); }); }
+  var n = clamp(parseInt(document.getElementById('extend-n').value)||1, 1, 40);
+  if(dx > 0){
+    S.cols = clamp(S.cols + n, 5, MAX_COLS);
+  } else if(dx < 0){
+    var nc = clamp(S.cols - n, 5, MAX_COLS);
+    var cut = S.cols - nc;
+    S.cols = nc;
+    if(cut > 0) blocks.forEach(function(b){ b.parts.forEach(function(p){
+      p.x = clamp(p.x - cut, 0, S.cols - 1);
+      p.w = Math.max(1, Math.min(p.w, S.cols - p.x));
+    }); });
+  }
+  if(dy > 0){
+    S.rows = clamp(S.rows + n, 4, MAX_ROWS);
+  } else if(dy < 0){
+    var nr = clamp(S.rows - n, 4, MAX_ROWS);
+    var cutY = S.rows - nr;
+    S.rows = nr;
+    if(cutY > 0) blocks.forEach(function(b){ b.parts.forEach(function(p){
+      p.y = clamp(p.y - cutY, 0, S.rows - 1);
+      p.h = Math.max(1, Math.min(p.h, S.rows - p.y));
+    }); });
+  }
   document.getElementById('grid-cols').value = S.cols;
   document.getElementById('grid-rows').value = S.rows;
-  commit(); layout();
+  var box = fitCellFor(S.cols, S.rows, false);
+  if(box) S.cell = box;
+  document.getElementById('cell-size').value = S.cell;
+  commit(); layout(); centerCanvas();
 }
 function layout(){
   var W = PAD + S.cols * S.cell, H = PAD + S.rows * S.cell;
@@ -732,7 +784,7 @@ window.importJSON = function(e){
       document.getElementById('cell-size').value = S.cell;
       activeId = null;
       history = []; hi = -1;
-      layout(); commit();
+      layout(); commit(); centerCanvas();
       alert('导入成功：' + blocks.length + ' 个区块');
     }catch(err){ alert('解析失败：' + err.message); }
   };
@@ -780,11 +832,14 @@ window.clearAll = function(){
       document.getElementById('scale-m').value = S.scale;
     }catch(e){}
   }
+  var box = fitCellFor(S.cols, S.rows, false);
+  if(box){ S.cell = box; document.getElementById('cell-size').value = S.cell; }
   buildSwatches();
   document.getElementById('block-color').addEventListener('input', paintSwatch);
   document.getElementById('scale-m').addEventListener('input', renderLegend);
   layout();
   commit();
+  centerCanvas();
 })();
 </script>
 </body>
